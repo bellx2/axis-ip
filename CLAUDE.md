@@ -65,12 +65,12 @@ As with the official tool, writing assumes the address seen during discovery is 
 
 ## Serial number and OAK
 
-`info` and the TUI's `i` key read what Axis asks for when registering a device.
+`info` and the TUI detail screen read what Axis asks for when registering a device.
 
 - `POST /axis-cgi/basicdeviceinfo.cgi` with `getProperties` and `propertyList: ["ProdFullName", "SerialNumber"]` (AXIS OS 8.40 and later, operator access). The data is under `data.propertyList`.
 - `POST /axis-cgi/oak.cgi` with `getOAK` (administrator access) returns `data.oak`. The device fetches the key from Axis, so it needs direct internet access; behind a proxy the call fails with error 1100. All failures come back as HTTP 200 with an `error` object.
 
-A failed `getOAK` must not hide the serial number, so `GetDeviceInfo` reports it separately in `OAKErr`.
+A failed `getOAK` must not hide the serial number, so `GetDeviceInfo` reports it separately in `OAKErr`. The TUI shows the network settings first and loads this afterwards, because `getOAK` waits on the device's internet access.
 
 ## Shape of the implementation
 

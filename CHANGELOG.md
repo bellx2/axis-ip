@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1 - 2026-12-18
+
+- The TUI detail screen now shows the model, serial number and OAK together with the network settings. The separate screen opened with `i` is gone.
+- Long error messages in the TUI wrap at the terminal width instead of being cut off.
+
 ## 0.5.0 - 2026-12-18
 
 - Added `info`: print the model, serial number and owner authentication key (OAK) of a device, as needed when registering it with Axis.

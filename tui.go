@@ -21,7 +21,6 @@ const (
 	scrList    screen = iota // device list
 	scrLogin                 // user name and password
 	scrDetail                // getNetworkInfo result
-	scrInfo                  // serial number and OAK
 	scrEdit                  // new settings input
 	scrConfirm               // write confirmation
 )
@@ -37,6 +36,7 @@ type (
 		err  error
 	}
 	devInfoDoneMsg struct {
+		ip   string // device the result belongs to
 		info *DeviceInfo
 		err  error
 	}
@@ -73,7 +73,8 @@ type tuiModel struct {
 	err     error
 	spinner spinner.Model
 
-	termHeight  int // 0 until the first WindowSizeMsg
+	termWidth   int // 0 until the first WindowSizeMsg
+	termHeight  int
 	scanTimeout time.Duration
 	httpTimeout time.Duration
 
@@ -81,14 +82,15 @@ type tuiModel struct {
 	table table.Model
 
 	// Selected device.
-	dev    Device
-	ip     string
-	client *Client
-	creds  map[string]creds // verified credentials per IP
-	login  [2]textinput.Model
-	loginF int
-	net    NetDevice
-	info   *DeviceInfo
+	dev         Device
+	ip          string
+	client      *Client
+	creds       map[string]creds // verified credentials per IP
+	login       [2]textinput.Model
+	loginF      int
+	net         NetDevice
+	info        *DeviceInfo // nil until loaded, or when loading failed
+	infoLoading bool
 
 	// Edit screen.
 	dhcp   bool
@@ -160,10 +162,10 @@ func (m tuiModel) getCmd() tea.Cmd {
 }
 
 func (m tuiModel) devInfoCmd() tea.Cmd {
-	c := m.client
+	c, ip := m.client, m.ip
 	return func() tea.Msg {
 		info, err := c.GetDeviceInfo()
-		return devInfoDoneMsg{info, err}
+		return devInfoDoneMsg{ip, info, err}
 	}
 }
 
@@ -184,7 +186,7 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleKey(msg)
 
 	case tea.WindowSizeMsg:
-		m.termHeight = msg.Height
+		m.termWidth, m.termHeight = msg.Width, msg.Height
 		m.fitTable()
 		return m, nil
 
@@ -224,16 +226,20 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.creds[m.ip] = creds{m.client.User, m.client.Pass}
 		m.net, m.err, m.screen = dev, nil, scrDetail
-		return m, nil
+		// The OAK comes from Axis through the device and can be slow, so it
+		// loads after the network settings are already on screen.
+		m.infoLoading = true
+		return m, m.devInfoCmd()
 
 	case devInfoDoneMsg:
-		m.busy = ""
-		if msg.err != nil {
-			m.err = msg.err
-			return m, nil
+		if msg.ip != m.ip || !m.infoLoading {
+			return m, nil // a result for a device that is no longer shown
 		}
-		m.info, m.err, m.screen = msg.info, nil, scrInfo
-		if msg.info.OAKErr != nil {
+		m.infoLoading, m.info = false, msg.info
+		switch {
+		case msg.err != nil:
+			m.err = fmt.Errorf("cannot read the serial number: %w", msg.err)
+		case msg.info.OAKErr != nil:
 			m.err = fmt.Errorf("cannot read the OAK: %w", msg.info.OAKErr)
 		}
 		return m, nil
@@ -338,24 +344,12 @@ func (m tuiModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.startGet(m.creds[m.ip])
 		case "o":
 			return m, openCmd(deviceURL(m.ip, m.dev.Port, m.client.scheme))
-		case "i":
-			m.busy, m.err, m.status = "Loading", nil, ""
-			return m, tea.Batch(m.spinner.Tick, m.devInfoCmd())
 		case "e":
 			if m.net.IPv4.ConfigurationMode == "" {
 				m.err = fmt.Errorf("cannot read the IPv4 settings of %s, editing is disabled", m.net.Name)
 				return m, nil
 			}
 			return m, m.showEdit()
-		}
-		return m, nil
-
-	case scrInfo:
-		switch k.String() {
-		case "q":
-			return m, tea.Quit
-		case "esc", "i":
-			m.screen, m.err = scrDetail, nil
 		}
 		return m, nil
 
@@ -427,6 +421,7 @@ func openCmd(url string) tea.Cmd {
 func (m tuiModel) startGet(c creds) (tea.Model, tea.Cmd) {
 	m.client = NewClient(m.ip, c.user, c.pass, m.httpTimeout)
 	m.busy = "Loading"
+	m.info, m.infoLoading = nil, false
 	return m, tea.Batch(m.spinner.Tick, m.getCmd())
 }
 
@@ -489,10 +484,13 @@ func (m tuiModel) View() string {
 		b.WriteString(m.login[0].View() + "\n" + m.login[1].View() + "\n")
 	case scrDetail:
 		fmt.Fprintf(&b, "%s  %s\n\n", m.devLabel(), m.ip)
+		switch {
+		case m.infoLoading:
+			b.WriteString("Loading the serial number and OAK...\n\n")
+		case m.info != nil:
+			b.WriteString(deviceInfoText(m.info) + "\n")
+		}
 		b.WriteString(netDeviceText(m.net))
-	case scrInfo:
-		fmt.Fprintf(&b, "%s  %s\n\n", m.devLabel(), m.ip)
-		b.WriteString(deviceInfoText(m.info))
 	case scrEdit:
 		fmt.Fprintf(&b, "%s  %s  %s\n\n", m.devLabel(), m.ip, m.net.Name)
 		mode := "[ Static ]  DHCP"
@@ -518,13 +516,22 @@ func (m tuiModel) View() string {
 		b.WriteString(m.spinner.View() + " " + m.busy + "\n")
 	}
 	if m.err != nil {
-		b.WriteString(errStyle.Render("Error: "+m.err.Error()) + "\n")
+		b.WriteString(m.wrap(errStyle).Render("Error: "+m.err.Error()) + "\n")
 	}
 	if m.status != "" {
-		b.WriteString(okStyle.Render(m.status) + "\n")
+		b.WriteString(m.wrap(okStyle).Render(m.status) + "\n")
 	}
 	b.WriteString(helpStyle.Render(m.help()) + "\n")
 	return b.String()
+}
+
+// wrap makes a message style break lines at the terminal width instead of
+// letting the terminal cut them off.
+func (m tuiModel) wrap(s lipgloss.Style) lipgloss.Style {
+	if m.termWidth > 0 {
+		return s.Width(m.termWidth)
+	}
+	return s
 }
 
 func (m tuiModel) devLabel() string {
@@ -538,9 +545,7 @@ func (m tuiModel) help() string {
 	case scrLogin:
 		return "tab switch field  enter connect  esc back"
 	case scrDetail:
-		return "e edit  i serial/OAK  o browser  r reload  esc back  q quit"
-	case scrInfo:
-		return "esc back  q quit"
+		return "e edit  o browser  r reload  esc back  q quit"
 	case scrEdit:
 		return "tab/↑/↓ move  space toggle mode  enter review  esc back"
 	case scrConfirm:

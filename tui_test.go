@@ -2,12 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 func key(s string) tea.KeyMsg {
@@ -69,15 +71,14 @@ func TestTUIFlow(t *testing.T) {
 		t.Fatalf("detail not shown: err=%v\n%s", m.err, m.View())
 	}
 
-	// i shows the serial number and OAK, and esc returns to the detail screen.
-	m = send(t, m, key("i"))
-	m = send(t, m, m.devInfoCmd()())
-	if m.screen != scrInfo || !strings.Contains(m.View(), "ACCC8E000001") || !strings.Contains(m.View(), "ABCD-EFGH-IJKL") {
-		t.Fatalf("info not shown: err=%v\n%s", m.err, m.View())
+	// The serial number and OAK load onto the detail screen afterwards.
+	if !strings.Contains(m.View(), "Loading the serial number and OAK") {
+		t.Fatalf("loading note missing:\n%s", m.View())
 	}
-	m = send(t, m, key("esc"))
-	if m.screen != scrDetail {
-		t.Fatalf("screen = %d", m.screen)
+	m = send(t, m, m.devInfoCmd()())
+	if v := m.View(); m.err != nil || !strings.Contains(v, "Serial number: ACCC8E000001") ||
+		!strings.Contains(v, "ABCD-EFGH-IJKL") || !strings.Contains(v, "192.168.0.20/24") {
+		t.Fatalf("info not shown: err=%v\n%s", m.err, v)
 	}
 
 	// Edit screen: switch to static and fill in the fields.
@@ -120,6 +121,50 @@ func TestTUILoginFailure(t *testing.T) {
 	m = send(t, m, m.getCmd()())
 	if m.screen != scrLogin || m.err == nil || !strings.Contains(m.View(), "authentication failed") {
 		t.Fatalf("screen=%d err=%v", m.screen, m.err)
+	}
+}
+
+// A failed OAK lookup keeps the serial number and the network settings on screen.
+func TestTUIDetailWithoutOAK(t *testing.T) {
+	t.Setenv(passwordEnv, "secret")
+	srv := httptest.NewServer(&fakeCamera{user: "root", pass: "secret", noInternet: true})
+	defer srv.Close()
+
+	m := newTUIModel(time.Second, 5*time.Second)
+	m = send(t, m, scanDoneMsg{devs: []Device{{Model: "P1455", IPv4: []string{strings.TrimPrefix(srv.URL, "http://")}}}})
+	m = send(t, m, key("enter"))
+	m = send(t, m, key("enter"))
+	m = send(t, m, m.getCmd()())
+	m = send(t, m, m.devInfoCmd()())
+	v := m.View()
+	if m.screen != scrDetail || m.err == nil || !strings.Contains(v, "Serial number: ACCC8E000001") ||
+		!strings.Contains(v, "(unavailable)") || !strings.Contains(v, "192.168.0.20/24") {
+		t.Fatalf("screen=%d err=%v\n%s", m.screen, m.err, v)
+	}
+
+	// A result for another device is ignored.
+	stale := m.devInfoCmd()()
+	m.ip = "192.0.2.1"
+	m.infoLoading, m.info = true, nil
+	if m = send(t, m, stale); m.info != nil {
+		t.Fatal("stale result was applied")
+	}
+}
+
+// Long errors wrap at the terminal width instead of being cut off.
+func TestTUIErrorWraps(t *testing.T) {
+	m := newTUIModel(time.Second, time.Second)
+	m.busy = ""
+	m = send(t, m, tea.WindowSizeMsg{Width: 60, Height: 24})
+	m.err = errors.New(`http: switch scheme: Post "http://192.168.0.20/axis-cgi/network_settings.cgi": dial tcp 192.168.0.20:80: connect: no route to host`)
+	v := m.View()
+	if !strings.Contains(strings.Join(strings.Fields(v), ""), "connect:noroutetohost") {
+		t.Fatalf("error tail missing:\n%s", v)
+	}
+	for _, line := range strings.Split(v, "\n") {
+		if w := lipgloss.Width(line); w > 60 {
+			t.Fatalf("line is %d cells wide: %q", w, line)
+		}
 	}
 }
 

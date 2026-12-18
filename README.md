@@ -77,8 +77,7 @@ axis-ip [tui] [-timeout 2s] [-http-timeout 10s]
 | --- | --- |
 | Device list | `↑`/`↓` select, `enter` open, `o` open the web interface in the browser, `r` rescan, `q` quit |
 | Login | Enter the user (default `root`) and password, then `enter`. `AXIS_PASSWORD` pre-fills the password. `tab` switches fields, `esc` goes back |
-| Detail | Shows the `getNetworkInfo` result. `e` edit, `i` show the serial number and OAK, `o` open the web interface in the browser, `r` reload, `esc` back |
-| Serial/OAK | Shows the model, serial number and OAK, as `info` does. `esc` back |
+| Detail | Shows the model, serial number and OAK, as `info` does, and the `getNetworkInfo` result. `e` edit, `o` open the web interface in the browser, `r` reload, `esc` back |
 | Edit | `space` on the mode field toggles static and DHCP. For static, enter the address as `IP/prefix` and an optional gateway. `tab`/`↑`/`↓` move, `enter` reviews |
 | Confirm | Shows the current and new settings side by side. `y` writes, `n`/`esc` returns to the edit screen |
 
@@ -86,6 +85,8 @@ axis-ip [tui] [-timeout 2s] [-http-timeout 10s]
 - axis-ip connects to the first IPv4 address from the scan, preferring non-link-local addresses.
 - Once a device accepts a password, the TUI does not ask again until it exits.
 - After the device accepts new settings, the TUI waits 5 seconds and rescans.
+- The detail screen shows the network settings first and adds the serial number and OAK when they arrive. If the OAK cannot be read, the rest stays on screen with an error.
+- Error messages wrap at the terminal width.
 
 ### scan
 
