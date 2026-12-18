@@ -2,7 +2,7 @@
 
 English | [日本語](README_ja.md)
 
-An unofficial Axis camera IP utility for macOS, Linux and Windows, with a CLI and a TUI. It discovers Axis devices on the local L2 segment over mDNS and changes their IPv4 address through the VAPIX Network Settings API.
+An unofficial Axis camera IP utility for macOS, Linux and Windows, with a CLI and a TUI. It discovers Axis devices on the local L2 segment over mDNS and changes their IPv4 address through the VAPIX Network Settings API. It also shows a device's serial number and owner authentication key (OAK).
 
 The official AXIS IP Utility runs only on Windows. axis-ip covers the same everyday tasks on a Mac or a Linux machine: find devices, read their network settings, and assign a static address or switch back to DHCP. It also runs on Windows, where it offers a scriptable CLI and the same workflow as on the other platforms.
 
@@ -77,7 +77,8 @@ axis-ip [tui] [-timeout 2s] [-http-timeout 10s]
 | --- | --- |
 | Device list | `↑`/`↓` select, `enter` open, `o` open the web interface in the browser, `r` rescan, `q` quit |
 | Login | Enter the user (default `root`) and password, then `enter`. `AXIS_PASSWORD` pre-fills the password. `tab` switches fields, `esc` goes back |
-| Detail | Shows the `getNetworkInfo` result. `e` edit, `o` open the web interface in the browser, `r` reload, `esc` back |
+| Detail | Shows the `getNetworkInfo` result. `e` edit, `i` show the serial number and OAK, `o` open the web interface in the browser, `r` reload, `esc` back |
+| Serial/OAK | Shows the model, serial number and OAK, as `info` does. `esc` back |
 | Edit | `space` on the mode field toggles static and DHCP. For static, enter the address as `IP/prefix` and an optional gateway. `tab`/`↑`/`↓` move, `enter` reviews |
 | Confirm | Shows the current and new settings side by side. `y` writes, `n`/`esc` returns to the edit screen |
 
@@ -107,6 +108,22 @@ Sends `getNetworkInfo` to a device and prints the mode (dhcp or static), the add
 axis-ip get -ip 192.168.0.20 [-user root]
 ```
 
+### info
+
+Prints the model, the serial number and the owner authentication key (OAK). Axis asks for the serial number and OAK when you register a device, for example in a developer application.
+
+```sh
+axis-ip info -ip 192.168.0.20 [-user root]
+```
+
+```
+Model:         AXIS P1455-LE Network Camera
+Serial number: ACCC8E000001
+OAK:           XXXX-XXXX-XXXX
+```
+
+The device fetches the OAK from Axis, so it needs direct internet access; a proxy does not work. When the OAK cannot be read, `info` still prints the serial number, shows `(unavailable)` for the OAK and exits with an error. Treat the OAK as a secret: it proves ownership of the device.
+
 ### set
 
 Writes a static address or switches back to DHCP. Before writing, axis-ip calls `getNetworkInfo` to verify the credentials and the target interface, shows the current and new settings, and asks for confirmation.
@@ -124,10 +141,10 @@ The device replies with success once it has validated the input, and changes the
 | --- | --- | --- | --- |
 | `-timeout` | tui, scan | `2s` | Discovery duration |
 | `-http-timeout` | tui | `10s` | HTTP timeout |
-| `-ip` | get, set | none (required) | Current IP address or hostname of the device |
-| `-user` | get, set | `root` | Administrator user name |
-| `-password` | get, set | none | Password (`AXIS_PASSWORD` takes precedence) |
-| `-timeout` | get, set | `10s` | HTTP timeout |
+| `-ip` | get, info, set | none (required) | Current IP address or hostname of the device |
+| `-user` | get, info, set | `root` | Administrator user name |
+| `-password` | get, info, set | none | Password (`AXIS_PASSWORD` takes precedence) |
+| `-timeout` | get, info, set | `10s` | HTTP timeout |
 | `-address` | set | none | Static address as `IP/prefix` |
 | `-gateway` | set | none | Default gateway, inside the `-address` subnet |
 | `-dhcp` | set | `false` | Switch back to DHCP. Cannot be combined with `-address` |
@@ -148,6 +165,7 @@ axis-ip takes the password from, in order:
 
 - On macOS, discovery reads the mDNSResponder cache through `DNSServiceBrowse`, `DNSServiceResolve` and `DNSServiceGetAddrInfo`.
 - On Linux and Windows, discovery sends mDNS queries from an ephemeral UDP port, and devices answer by unicast (RFC 6762 "legacy unicast"). It needs neither avahi-daemon nor UDP 5353, so it runs alongside avahi-daemon, systemd-resolved and the mDNS service built into Windows.
+- `info` reads the model and serial number with `getProperties` of the Basic Device Information API (AXIS OS 8.40 and later) and the OAK with `getOAK` of the OAK API.
 - Authentication is HTTP Digest (MD5 or SHA-256, qop=auth).
 - axis-ip tries HTTP first and switches to HTTPS when HTTP is unreachable or redirects. Over HTTPS it accepts self-signed certificates.
 - Writing requires that your machine can reach the `-ip` address. For a device that only has a static address on another subnet, temporarily add an address in that subnet to a local interface first, for example:

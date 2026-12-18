@@ -11,7 +11,11 @@ import (
 	"time"
 )
 
-const networkSettingsPath = "/axis-cgi/network_settings.cgi"
+const (
+	networkSettingsPath = "/axis-cgi/network_settings.cgi"
+	basicDeviceInfoPath = "/axis-cgi/basicdeviceinfo.cgi"
+	oakPath             = "/axis-cgi/oak.cgi"
+)
 
 // Client is a VAPIX client for a single device.
 type Client struct {
@@ -126,14 +130,14 @@ func truncate(b []byte) string {
 	return string(b)
 }
 
-// call invokes a network_settings.cgi method and decodes its data into out.
-func (c *Client) call(method string, params any, out any) error {
+// call invokes a JSON API method at path and decodes its data into out.
+func (c *Client) call(path, method string, params any, out any) error {
 	req := map[string]any{"apiVersion": "1.0", "context": "axis-ip", "method": method}
 	if params != nil {
 		req["params"] = params
 	}
 	body, _ := json.Marshal(req)
-	data, err := c.post(networkSettingsPath, body)
+	data, err := c.post(path, body)
 	if err != nil {
 		return err
 	}
@@ -183,7 +187,7 @@ type AddrConf struct {
 
 func (c *Client) GetNetworkInfo() (*NetworkInfo, error) {
 	var info NetworkInfo
-	if err := c.call("getNetworkInfo", map[string]any{}, &info); err != nil {
+	if err := c.call(networkSettingsPath, "getNetworkInfo", map[string]any{}, &info); err != nil {
 		return nil, err
 	}
 	return &info, nil
@@ -198,5 +202,40 @@ type IPv4Config struct {
 }
 
 func (c *Client) SetIPv4(cfg IPv4Config) error {
-	return c.call("setIPv4AddressConfiguration", cfg, nil)
+	return c.call(networkSettingsPath, "setIPv4AddressConfiguration", cfg, nil)
+}
+
+// DeviceInfo holds what identifies a device when registering it with Axis.
+type DeviceInfo struct {
+	Model  string
+	Serial string
+	OAK    string
+	OAKErr error // set when the serial number was read but the OAK was not
+}
+
+// GetDeviceInfo reads the model and serial number, then the owner
+// authentication key. The device fetches the OAK from Axis over the internet,
+// so that step can fail on its own; the serial number is still returned.
+func (c *Client) GetDeviceInfo() (*DeviceInfo, error) {
+	var basic struct {
+		PropertyList struct {
+			ProdFullName string
+			SerialNumber string
+		} `json:"propertyList"`
+	}
+	props := map[string]any{"propertyList": []string{"ProdFullName", "SerialNumber"}}
+	if err := c.call(basicDeviceInfoPath, "getProperties", props, &basic); err != nil {
+		return nil, err
+	}
+	info := &DeviceInfo{Model: basic.PropertyList.ProdFullName, Serial: basic.PropertyList.SerialNumber}
+	var oak struct {
+		OAK string `json:"oak"`
+	}
+	if err := c.call(oakPath, "getOAK", nil, &oak); err != nil {
+		info.OAKErr = err
+	} else if oak.OAK == "" {
+		info.OAKErr = errors.New("the device returned an empty key")
+	}
+	info.OAK = oak.OAK
+	return info, nil
 }

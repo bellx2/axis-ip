@@ -69,6 +69,17 @@ func TestTUIFlow(t *testing.T) {
 		t.Fatalf("detail not shown: err=%v\n%s", m.err, m.View())
 	}
 
+	// i shows the serial number and OAK, and esc returns to the detail screen.
+	m = send(t, m, key("i"))
+	m = send(t, m, m.devInfoCmd()())
+	if m.screen != scrInfo || !strings.Contains(m.View(), "ACCC8E000001") || !strings.Contains(m.View(), "ABCD-EFGH-IJKL") {
+		t.Fatalf("info not shown: err=%v\n%s", m.err, m.View())
+	}
+	m = send(t, m, key("esc"))
+	if m.screen != scrDetail {
+		t.Fatalf("screen = %d", m.screen)
+	}
+
 	// Edit screen: switch to static and fill in the fields.
 	m = send(t, m, key("e"))
 	if m.screen != scrEdit || !m.dhcp || m.edit[fieldAddress].Value() != "192.168.0.20/24" {

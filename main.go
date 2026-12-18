@@ -1,5 +1,6 @@
 // axis-ip is an Axis camera IP utility for macOS, Linux and Windows.
 // It discovers devices over mDNS and changes addresses via the VAPIX Network Settings API.
+// It also shows the serial number and owner authentication key of a device.
 package main
 
 import (
@@ -16,7 +17,7 @@ import (
 	"golang.org/x/term"
 )
 
-const version = "0.4.3"
+const version = "0.5.0"
 
 const passwordEnv = "AXIS_PASSWORD"
 
@@ -27,6 +28,7 @@ const usage = `Usage:
   axis-ip [tui] [-timeout 2s] [-http-timeout 10s]
   axis-ip scan [-timeout 2s]
   axis-ip get  -ip <IP> [-user root] [-password <pw>]
+  axis-ip info -ip <IP> [-user root] [-password <pw>]
   axis-ip set  -ip <IP> [-user root] [-password <pw>] (-address <IP/prefix> [-gateway <IP>] | -dhcp) [-yes]
   axis-ip version
 
@@ -46,6 +48,8 @@ func main() {
 		err = cmdScan(os.Args[2:])
 	case "get":
 		err = cmdGet(os.Args[2:])
+	case "info":
+		err = cmdInfo(os.Args[2:])
 	case "set":
 		err = cmdSet(os.Args[2:])
 	case "version", "-version", "--version":
@@ -113,7 +117,7 @@ func cmdScan(args []string) error {
 	return w.Flush()
 }
 
-// connFlags holds the connection flags shared by get and set.
+// connFlags holds the connection flags shared by get, info and set.
 type connFlags struct {
 	ip, user, password *string
 	timeout            *time.Duration
@@ -163,6 +167,36 @@ func cmdGet(args []string) error {
 		fmt.Print(netDeviceText(d))
 	}
 	return nil
+}
+
+func cmdInfo(args []string) error {
+	fs := flag.NewFlagSet("info", flag.ContinueOnError)
+	cf := addConnFlags(fs)
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	c, err := cf.client()
+	if err != nil {
+		return err
+	}
+	info, err := c.GetDeviceInfo()
+	if err != nil {
+		return err
+	}
+	fmt.Print(deviceInfoText(info))
+	if info.OAKErr != nil {
+		return fmt.Errorf("cannot read the OAK: %w", info.OAKErr)
+	}
+	return nil
+}
+
+// deviceInfoText formats the serial number and OAK for display.
+func deviceInfoText(d *DeviceInfo) string {
+	oak := d.OAK
+	if d.OAKErr != nil {
+		oak = "(unavailable)"
+	}
+	return fmt.Sprintf("Model:         %s\nSerial number: %s\nOAK:           %s\n", d.Model, d.Serial, oak)
 }
 
 // netDeviceText formats the IPv4 settings of an interface for display.

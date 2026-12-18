@@ -63,13 +63,23 @@ Newer devices may prefer self-signed HTTPS. If HTTP is unreachable, try HTTPS.
 
 As with the official tool, writing assumes the address seen during discovery is reachable. For a device with only a static address on another subnet, HTTP does not reach it even if mDNS reveals the IP. In that case, temporarily add an address in the target subnet to a local interface before calling VAPIX.
 
+## Serial number and OAK
+
+`info` and the TUI's `i` key read what Axis asks for when registering a device.
+
+- `POST /axis-cgi/basicdeviceinfo.cgi` with `getProperties` and `propertyList: ["ProdFullName", "SerialNumber"]` (AXIS OS 8.40 and later, operator access). The data is under `data.propertyList`.
+- `POST /axis-cgi/oak.cgi` with `getOAK` (administrator access) returns `data.oak`. The device fetches the key from Axis, so it needs direct internet access; behind a proxy the call fails with error 1100. All failures come back as HTTP 200 with an `error` object.
+
+A failed `getOAK` must not hide the serial number, so `GetDeviceInfo` reports it separately in `OAKErr`.
+
 ## Shape of the implementation
 
 Discovery and changes are separate commands.
 
 - `scan` prints the model, MAC, hostname and IPv4 from mDNS, listing global IPv4 before link-local.
 - `get` sends `getNetworkInfo` to the given IP and prints the mode and addresses in use.
+- `info` prints the model, serial number and OAK.
 - `set` takes the current IP, user and password plus either a static address (address, prefix, gateway) or `-dhcp`. The environment variable takes precedence over the password flag, and nothing is written without first verifying the current settings.
-- Running with no arguments opens the TUI, which combines all three.
+- Running with no arguments opens the TUI, which combines all of them.
 
 The development environment is Go 1.26.4 darwin/arm64.

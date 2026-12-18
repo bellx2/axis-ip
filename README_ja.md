@@ -2,7 +2,7 @@
 
 [English](README.md) | 日本語
 
-macOS、Linux、Windows 向けの非公式な Axis カメラ IP ユーティリティ（CLI と TUI）。同じ L2 セグメント上の Axis 機器を mDNS で探し、VAPIX Network Settings API で IPv4 アドレスを変更する。
+macOS、Linux、Windows 向けの非公式な Axis カメラ IP ユーティリティ（CLI と TUI）。同じ L2 セグメント上の Axis 機器を mDNS で探し、VAPIX Network Settings API で IPv4 アドレスを変更する。機器のシリアル番号と OAK（Owner Authentication Key）も表示できる。
 
 公式の AXIS IP Utility は Windows 専用である。axis-ip は、機器を探す、ネットワーク設定を読む、静的アドレスを割り当てる、DHCP に戻す、という日常の作業を Mac や Linux マシンで行う。Windows でも動き、スクリプトから使える CLI と、ほかの OS と同じ操作を提供する。
 
@@ -77,7 +77,8 @@ axis-ip [tui] [-timeout 2s] [-http-timeout 10s]
 | --- | --- |
 | 機器一覧 | `↑`/`↓` で選択、`enter` で開く、`o` で Web 画面をブラウザで開く、`r` で再スキャン、`q` で終了 |
 | ログイン | ユーザー（既定 `root`）とパスワードを入力して `enter`。`AXIS_PASSWORD` があればパスワードの初期値になる。`tab` で欄を切り替え、`esc` で戻る |
-| 詳細 | `getNetworkInfo` の結果を表示する。`e` で変更、`o` で Web 画面をブラウザで開く、`r` で再読込、`esc` で戻る |
+| 詳細 | `getNetworkInfo` の結果を表示する。`e` で変更、`i` でシリアル番号と OAK を表示、`o` で Web 画面をブラウザで開く、`r` で再読込、`esc` で戻る |
+| シリアル/OAK | `info` と同じく、型番、シリアル番号、OAK を表示する。`esc` で戻る |
 | 変更 | モード欄で `space` を押すと静的と DHCP が切り替わる。静的なら、アドレスを `IP/prefix` の形で、必要ならゲートウェイも入力する。`tab`/`↑`/`↓` で移動し、`enter` で確認画面へ進む |
 | 確認 | 現在の設定と新しい設定を並べて表示する。`y` で書き込み、`n`/`esc` で変更画面へ戻る |
 
@@ -107,6 +108,22 @@ P1455     ACCC8E000001  axis-accc8e000001.local  192.168.0.20, 169.254.10.20
 axis-ip get -ip 192.168.0.20 [-user root]
 ```
 
+### info
+
+型番、シリアル番号、OAK（Owner Authentication Key）を出す。シリアル番号と OAK は、開発者申請などで Axis に機器を登録するときに求められる。
+
+```sh
+axis-ip info -ip 192.168.0.20 [-user root]
+```
+
+```
+Model:         AXIS P1455-LE Network Camera
+Serial number: ACCC8E000001
+OAK:           XXXX-XXXX-XXXX
+```
+
+OAK は機器が Axis から取得するため、機器からインターネットへ直接出られる必要がある。プロキシ経由では取得できない。OAK を読めないときも、`info` はシリアル番号を出し、OAK を `(unavailable)` と表示してエラーで終了する。OAK は機器の所有を証明する値なので、秘密として扱う。
+
 ### set
 
 静的アドレスを書き込むか、DHCP に戻す。書き込む前に `getNetworkInfo` で認証と対象インターフェースを確かめ、現在の設定と新しい設定を並べて確認を求める。
@@ -124,10 +141,10 @@ axis-ip set -ip 192.168.0.20 -dhcp
 | --- | --- | --- | --- |
 | `-timeout` | tui, scan | `2s` | 探索時間 |
 | `-http-timeout` | tui | `10s` | HTTP タイムアウト |
-| `-ip` | get, set | なし（必須） | 機器の現在の IP アドレスまたはホスト名 |
-| `-user` | get, set | `root` | 管理者ユーザー名 |
-| `-password` | get, set | なし | パスワード（`AXIS_PASSWORD` が優先） |
-| `-timeout` | get, set | `10s` | HTTP タイムアウト |
+| `-ip` | get, info, set | なし（必須） | 機器の現在の IP アドレスまたはホスト名 |
+| `-user` | get, info, set | `root` | 管理者ユーザー名 |
+| `-password` | get, info, set | なし | パスワード（`AXIS_PASSWORD` が優先） |
+| `-timeout` | get, info, set | `10s` | HTTP タイムアウト |
 | `-address` | set | なし | 静的アドレス（`IP/prefix`） |
 | `-gateway` | set | なし | デフォルトゲートウェイ（`-address` のサブネット内） |
 | `-dhcp` | set | `false` | DHCP に戻す。`-address` と同時には指定できない |
@@ -148,6 +165,7 @@ IP は位置引数ではなく `-ip` で渡す。位置引数が残っている�
 
 - macOS の探索は `DNSServiceBrowse`、`DNSServiceResolve`、`DNSServiceGetAddrInfo` で mDNSResponder のキャッシュを読む。
 - Linux と Windows の探索は、空いている UDP ポートから mDNS の問い合わせを送り、機器はユニキャストで応答する（RFC 6762 の legacy unicast）。avahi-daemon も UDP 5353 も使わないので、avahi-daemon、systemd-resolved、Windows 組み込みの mDNS と同時に動く。
+- `info` は、Basic Device Information API（AXIS OS 8.40 以降）の `getProperties` で型番とシリアル番号を、OAK API の `getOAK` で OAK を読む。
 - 認証は HTTP Digest（MD5 または SHA-256、qop=auth）。
 - まず HTTP で接続し、届かないかリダイレクトされたときは HTTPS に切り替える。HTTPS では自己署名証明書を受け入れる。
 - 書き込みには、実行するマシンから `-ip` のアドレスへ届く必要がある。別サブネットの固定アドレスしか持たない機器は、そのサブネットのアドレスをローカルインターフェイスへ一時的に足してから実行する。例は次のとおり。

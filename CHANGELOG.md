@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0 - 2026-12-18
+
+- Added `info`: print the model, serial number and owner authentication key (OAK) of a device, as needed when registering it with Axis.
+- The TUI shows the same information with `i` on the detail screen.
+
 ## 0.4.3 - 2026-11-11
 
 - The TUI opens the selected device's web interface in the default browser with `o`, on the device list and the detail screen. It uses `open` on macOS, `xdg-open` on Linux and the URL handler on Windows.

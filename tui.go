@@ -21,6 +21,7 @@ const (
 	scrList    screen = iota // device list
 	scrLogin                 // user name and password
 	scrDetail                // getNetworkInfo result
+	scrInfo                  // serial number and OAK
 	scrEdit                  // new settings input
 	scrConfirm               // write confirmation
 )
@@ -33,6 +34,10 @@ type (
 	}
 	infoDoneMsg struct {
 		info *NetworkInfo
+		err  error
+	}
+	devInfoDoneMsg struct {
+		info *DeviceInfo
 		err  error
 	}
 	setDoneMsg  struct{ err error }
@@ -83,6 +88,7 @@ type tuiModel struct {
 	login  [2]textinput.Model
 	loginF int
 	net    NetDevice
+	info   *DeviceInfo
 
 	// Edit screen.
 	dhcp   bool
@@ -153,6 +159,14 @@ func (m tuiModel) getCmd() tea.Cmd {
 	}
 }
 
+func (m tuiModel) devInfoCmd() tea.Cmd {
+	c := m.client
+	return func() tea.Msg {
+		info, err := c.GetDeviceInfo()
+		return devInfoDoneMsg{info, err}
+	}
+}
+
 func (m tuiModel) setCmd() tea.Cmd {
 	c, cfg := m.client, m.newCfg
 	return func() tea.Msg { return setDoneMsg{c.SetIPv4(cfg)} }
@@ -210,6 +224,18 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.creds[m.ip] = creds{m.client.User, m.client.Pass}
 		m.net, m.err, m.screen = dev, nil, scrDetail
+		return m, nil
+
+	case devInfoDoneMsg:
+		m.busy = ""
+		if msg.err != nil {
+			m.err = msg.err
+			return m, nil
+		}
+		m.info, m.err, m.screen = msg.info, nil, scrInfo
+		if msg.info.OAKErr != nil {
+			m.err = fmt.Errorf("cannot read the OAK: %w", msg.info.OAKErr)
+		}
 		return m, nil
 
 	case setDoneMsg:
@@ -312,12 +338,24 @@ func (m tuiModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.startGet(m.creds[m.ip])
 		case "o":
 			return m, openCmd(deviceURL(m.ip, m.dev.Port, m.client.scheme))
+		case "i":
+			m.busy, m.err, m.status = "Loading", nil, ""
+			return m, tea.Batch(m.spinner.Tick, m.devInfoCmd())
 		case "e":
 			if m.net.IPv4.ConfigurationMode == "" {
 				m.err = fmt.Errorf("cannot read the IPv4 settings of %s, editing is disabled", m.net.Name)
 				return m, nil
 			}
 			return m, m.showEdit()
+		}
+		return m, nil
+
+	case scrInfo:
+		switch k.String() {
+		case "q":
+			return m, tea.Quit
+		case "esc", "i":
+			m.screen, m.err = scrDetail, nil
 		}
 		return m, nil
 
@@ -452,6 +490,9 @@ func (m tuiModel) View() string {
 	case scrDetail:
 		fmt.Fprintf(&b, "%s  %s\n\n", m.devLabel(), m.ip)
 		b.WriteString(netDeviceText(m.net))
+	case scrInfo:
+		fmt.Fprintf(&b, "%s  %s\n\n", m.devLabel(), m.ip)
+		b.WriteString(deviceInfoText(m.info))
 	case scrEdit:
 		fmt.Fprintf(&b, "%s  %s  %s\n\n", m.devLabel(), m.ip, m.net.Name)
 		mode := "[ Static ]  DHCP"
@@ -497,7 +538,9 @@ func (m tuiModel) help() string {
 	case scrLogin:
 		return "tab switch field  enter connect  esc back"
 	case scrDetail:
-		return "e edit  o browser  r reload  esc back  q quit"
+		return "e edit  i serial/OAK  o browser  r reload  esc back  q quit"
+	case scrInfo:
+		return "esc back  q quit"
 	case scrEdit:
 		return "tab/↑/↓ move  space toggle mode  enter review  esc back"
 	case scrConfirm:

@@ -99,10 +99,11 @@ func TestCollect(t *testing.T) {
 	}
 }
 
-// fakeCamera emulates network_settings.cgi behind Digest authentication.
+// fakeCamera emulates the JSON APIs behind Digest authentication.
 type fakeCamera struct {
 	user, pass string
 	lastSet    map[string]any
+	noInternet bool // getOAK fails as it does when the device cannot reach Axis
 }
 
 func (f *fakeCamera) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -121,6 +122,14 @@ func (f *fakeCamera) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "setIPv4AddressConfiguration":
 		f.lastSet, _ = req["params"].(map[string]any)
 		io.WriteString(w, `{"apiVersion":"1.0","method":"setIPv4AddressConfiguration","data":{}}`)
+	case "getProperties":
+		io.WriteString(w, `{"apiVersion":"1.0","data":{"propertyList":{"ProdFullName":"AXIS P1455-LE Network Camera","SerialNumber":"ACCC8E000001"}}}`)
+	case "getOAK":
+		if f.noInternet || r.URL.Path != oakPath {
+			io.WriteString(w, `{"apiVersion":"1.0","method":"getOAK","error":{"code":1100,"message":"Internal error"}}`)
+			return
+		}
+		io.WriteString(w, `{"apiVersion":"1.0","method":"getOAK","data":{"oak":"ABCD-EFGH-IJKL"}}`)
 	default:
 		io.WriteString(w, `{"apiVersion":"1.0","error":{"code":2002,"message":"Method not supported"}}`)
 	}
@@ -170,6 +179,32 @@ func TestClientGetSet(t *testing.T) {
 	bad := NewClient(host, "root", "wrong", 5*time.Second)
 	if _, err := bad.GetNetworkInfo(); err == nil || !strings.Contains(err.Error(), "authentication failed") || strings.Contains(err.Error(), "https") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestClientGetDeviceInfo(t *testing.T) {
+	cam := &fakeCamera{user: "root", pass: "secret"}
+	srv := httptest.NewServer(cam)
+	defer srv.Close()
+	c := NewClient(strings.TrimPrefix(srv.URL, "http://"), "root", "secret", 5*time.Second)
+
+	info, err := c.GetDeviceInfo()
+	if err != nil || info.OAKErr != nil {
+		t.Fatalf("%+v %v", info, err)
+	}
+	want := "Model:         AXIS P1455-LE Network Camera\nSerial number: ACCC8E000001\nOAK:           ABCD-EFGH-IJKL\n"
+	if got := deviceInfoText(info); got != want {
+		t.Fatalf("got %q", got)
+	}
+
+	// Without internet access the serial number is still reported.
+	cam.noInternet = true
+	info, err = c.GetDeviceInfo()
+	if err != nil || info.Serial != "ACCC8E000001" || info.OAKErr == nil || !strings.Contains(info.OAKErr.Error(), "1100") {
+		t.Fatalf("%+v %v", info, err)
+	}
+	if got := deviceInfoText(info); !strings.Contains(got, "OAK:           (unavailable)") {
+		t.Fatalf("got %q", got)
 	}
 }
 
